@@ -1,40 +1,89 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Button } from './Button';
 import { Input } from './Input';
-import { Plus, Edit2, Trash2, X, User as UserIcon, Mail, Lock, AlertCircle, Bot } from 'lucide-react';
+import { Plus, Edit2, Trash2, X, User as UserIcon, Mail, Phone, AlertCircle, Bot, Loader2 } from 'lucide-react';
 import { User } from '../types';
 import { USERS_STORAGE_KEY, API_BASE_URL } from '../constants';
+
+const PAGE_LIMIT = 15;
 
 export const UsersList: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [hasMore, setHasMore] = useState(true);
+  const [totalUsers, setTotalUsers] = useState(0);
+
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
+
+  // Sentinel ref for intersection observer
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   // Form State
   const [formData, setFormData] = useState({
     name: '',
     email: '',
-    password: '',
+    phone: '',
   });
 
-  const fetchUsers = async () => {
-    try {
+  const fetchUsers = async (page = 1, append = false) => {
+    if (append) {
+      setIsLoadingMore(true);
+    } else {
+      setIsLoading(true);
+    }
 
-      const response = await fetch(`${API_BASE_URL}/users`);
+    try {
+      const response = await fetch(`${API_BASE_URL}/users?page=${page}&limit=${PAGE_LIMIT}`);
       if (response.ok) {
-        const data = await response.json();
-        setUsers(data);
+        const json = await response.json();
+        const newUsers: User[] = json.data ?? json;
+        const pagination = json.pagination;
+
+        setUsers(prev => append ? [...prev, ...newUsers] : newUsers);
+        if (pagination) {
+          setHasMore(pagination.hasMore);
+          setTotalUsers(pagination.total);
+          setCurrentPage(pagination.page);
+        }
       }
     } catch (error) {
       console.error('Failed to fetch users:', error);
     } finally {
       setIsLoading(false);
+      setIsLoadingMore(false);
     }
   };
 
+  // Load more when sentinel becomes visible
+  const loadMore = useCallback(() => {
+    if (!isLoadingMore && hasMore) {
+      fetchUsers(currentPage + 1, true);
+    }
+  }, [isLoadingMore, hasMore, currentPage]);
+
+  // Setup intersection observer for infinite scroll
   useEffect(() => {
-    fetchUsers();
+    const sentinel = sentinelRef.current;
+    if (!sentinel) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) {
+          loadMore();
+        }
+      },
+      { threshold: 0.1 }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [loadMore]);
+
+  useEffect(() => {
+    fetchUsers(1, false);
   }, []);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
@@ -44,13 +93,13 @@ export const UsersList: React.FC = () => {
 
   const handleOpenCreate = () => {
     setEditingUser(null);
-    setFormData({ name: '', email: '', password: '' });
+    setFormData({ name: '', email: '', phone: '' });
     setIsModalOpen(true);
   };
 
   const handleOpenEdit = (user: User) => {
     setEditingUser(user);
-    setFormData({ name: user.name, email: user.email, password: user.password || '' });
+    setFormData({ name: user.name, email: user.email || '', phone: (user as any).phone || '' });
     setIsModalOpen(true);
   };
 
@@ -69,7 +118,7 @@ export const UsersList: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!formData.name || !formData.email) {
+    if (!formData.name || !formData.phone) {
       return;
     }
 
@@ -111,7 +160,12 @@ export const UsersList: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Users</h1>
-          <p className="mt-1 text-sm text-slate-500">Manage application users and members.</p>
+          <p className="mt-1 text-sm text-slate-500">
+            Manage application users and members.
+            {!isLoading && totalUsers > 0 && (
+              <span className="ml-1 text-slate-400">({users.length} of {totalUsers})</span>
+            )}
+          </p>
         </div>
         <Button onClick={handleOpenCreate}>
           <Plus className="w-4 h-4 mr-2" />
@@ -120,7 +174,12 @@ export const UsersList: React.FC = () => {
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        {users.length === 0 ? (
+        {isLoading ? (
+          <div className="p-12 flex flex-col items-center justify-center text-slate-400">
+            <Loader2 className="h-8 w-8 animate-spin mb-3" />
+            <p className="text-sm">Loading users...</p>
+          </div>
+        ) : users.length === 0 ? (
           <div className="p-12 text-center">
             <div className="mx-auto h-12 w-12 text-slate-400 bg-slate-50 rounded-full flex items-center justify-center mb-4">
               <UserIcon className="h-6 w-6" />
@@ -141,6 +200,7 @@ export const UsersList: React.FC = () => {
                 <thead className="bg-slate-50">
                   <tr>
                     <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Name</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Phone</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Code</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Role</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Status</th>
@@ -165,9 +225,11 @@ export const UsersList: React.FC = () => {
                           </div>
                           <div className="ml-4">
                             <div className="text-sm font-medium text-slate-900">{user.name}</div>
-                            <div className="text-sm text-slate-500">{user.email}</div>
                           </div>
                         </div>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-500">
+                        {(user as any).phone || <span className="text-slate-300">—</span>}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <span className="inline-flex items-center px-2.5 py-0.5 rounded text-xs font-medium bg-indigo-50 text-indigo-700 border border-indigo-100">
@@ -208,6 +270,26 @@ export const UsersList: React.FC = () => {
                 </tbody>
               </table>
             </div>
+
+            {/* Infinite scroll sentinel */}
+            <div ref={sentinelRef} className="h-1" />
+
+            {/* Load more indicator */}
+            {isLoadingMore && (
+              <div className="flex justify-center items-center py-4 border-t border-slate-100">
+                <Loader2 className="h-5 w-5 animate-spin text-slate-400 mr-2" />
+                <span className="text-sm text-slate-400">Loading more...</span>
+              </div>
+            )}
+
+            {/* End of list indicator */}
+            {!hasMore && users.length > 0 && (
+              <div className="py-4 text-center border-t border-slate-100">
+                <p className="text-xs text-slate-400">
+                  Showing all {totalUsers} user{totalUsers !== 1 ? 's' : ''}
+                </p>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -271,24 +353,23 @@ export const UsersList: React.FC = () => {
                     required
                   />
                   <Input
-                    label="Email Address"
+                    label="Phone Number"
+                    name="phone"
+                    type="tel"
+                    placeholder="+919876543210"
+                    icon={Phone}
+                    value={formData.phone}
+                    onChange={handleInputChange}
+                    required
+                  />
+                  <Input
+                    label="Email Address (optional)"
                     name="email"
                     type="email"
                     placeholder="john@example.com"
                     icon={Mail}
                     value={formData.email}
                     onChange={handleInputChange}
-                    required
-                  />
-                  <Input
-                    label={editingUser ? "Change Password" : "Password"}
-                    name="password"
-                    type="password"
-                    placeholder="••••••••"
-                    icon={Lock}
-                    value={formData.password}
-                    onChange={handleInputChange}
-                    required={!editingUser}
                   />
                 </div>
                 <div className="bg-slate-50 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse gap-2">

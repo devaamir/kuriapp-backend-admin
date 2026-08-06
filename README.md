@@ -40,6 +40,81 @@ Authenticate a user and receive an access token (mock).
 
 ---
 
+### **Send OTP**
+Generate and return an OTP for phone-based login (bypass/mock mode — OTP is returned in the response).
+
+**Endpoint:** `POST /auth/send-otp`
+
+**Request Body:**
+```json
+{
+  "phone": "+919876543210"
+}
+```
+
+**Response (200 OK):**
+```json
+{
+  "success": true,
+  "otp": "482910",
+  "message": "OTP generated (bypass mode)"
+}
+```
+
+**Response (404 — Phone not found):**
+```json
+{
+  "success": false,
+  "error": "No account found with this phone number"
+}
+```
+
+---
+
+### **Verify OTP**
+Verify the OTP and receive access tokens.
+
+**Endpoint:** `POST /auth/verify-otp`
+
+**Request Body:**
+```json
+{
+  "phone": "+919876543210",
+  "otp": "482910"
+}
+```
+
+**Response (200 OK):**
+```json
+{
+  "success": true,
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "user": {
+    "id": "u_101",
+    "name": "Arun Kumar",
+    "email": "user@example.com",
+    "phone": "+919876543210",
+    "role": "member",
+    "uniqueCode": "#AK8821",
+    "avatar": "https://ui-avatars.com/api/?name=Arun+Kumar",
+    "status": "active"
+  }
+}
+```
+
+**Response (401 — Invalid/expired OTP):**
+```json
+{
+  "success": false,
+  "error": "Invalid or expired OTP"
+}
+```
+
+> **Note:** OTP expires in 5 minutes. In bypass mode, the OTP is returned directly in the `send-otp` response — no SMS is sent.
+
+---
+
 ### **Register (Sign Up)**
 Create a new user account.
 

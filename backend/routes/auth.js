@@ -32,52 +32,56 @@ async function storeRefreshToken(userId, token) {
     );
 }
 
-// REGISTER
+// REGISTER (mobile — name + phone only, no password)
 router.post('/register', async (req, res) => {
-    const { name, email, password } = req.body;
-    if (!name || !email || !password)
-        return res.status(400).json({ success: false, error: 'Please provide all fields' });
+    const { name, phone } = req.body;
+    if (!name || !phone)
+        return res.status(400).json({ success: false, error: 'Please provide name and phone number' });
 
     try {
+        // Check if phone already exists
         const existing = await pool.query(
-            `SELECT id, status FROM users WHERE email = $1`, [email]
+            `SELECT id, status FROM users WHERE phone = $1`, [phone]
         );
-
-        let u;
-        const hashedPassword = await bcrypt.hash(password, SALT_ROUNDS);
 
         if (existing.rows.length > 0) {
             const user = existing.rows[0];
             if (user.status !== 'inactive')
-                return res.status(400).json({ success: false, error: 'User already exists' });
+                return res.status(400).json({ success: false, error: 'An account with this phone number already exists' });
 
-            const reactivated = await pool.query(
-                `UPDATE users SET name=$1, password=$2, status='active' WHERE id=$3 RETURNING id, name, email, role, unique_code, avatar`,
-                [name, hashedPassword, user.id]
+            // Reactivate inactive account
+            await pool.query(
+                `UPDATE users SET name=$1, status='active', deactivated_at=NULL WHERE id=$2`,
+                [name, user.id]
             );
-            u = reactivated.rows[0];
         } else {
+            // Create new user
             const id = 'u_' + Date.now();
             const uniqueCode = '#' + Math.random().toString(36).substr(2, 6).toUpperCase();
             const avatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=random&color=fff`;
+            const dummyEmail = `${id}@dummy.local`;
 
-            const result = await pool.query(
-                `INSERT INTO users (id, name, email, password, role, status, unique_code, avatar)
-                 VALUES ($1,$2,$3,$4,'member','active',$5,$6)
-                 RETURNING id, name, email, role, unique_code, avatar`,
-                [id, name, email, hashedPassword, uniqueCode, avatar]
+            await pool.query(
+                `INSERT INTO users (id, name, email, phone, role, status, unique_code, avatar)
+                 VALUES ($1,$2,$3,$4,'member','active',$5,$6)`,
+                [id, name, dummyEmail, phone, uniqueCode, avatar]
             );
-            u = result.rows[0];
         }
 
-        const { accessToken, refreshToken } = generateTokens(u);
-        await storeRefreshToken(u.id, refreshToken);
+        // Invalidate any existing OTPs for this phone
+        await pool.query(`UPDATE otps SET used = true WHERE phone = $1 AND used = false`, [phone]);
+
+        // Generate OTP
+        const otp = Math.floor(100000 + Math.random() * 900000).toString();
+        const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+        await pool.query(`INSERT INTO otps (phone, otp, expires_at) VALUES ($1, $2, $3)`, [phone, otp, expiresAt]);
+
+        console.log(`[REGISTER OTP BYPASS] Phone: ${phone} | OTP: ${otp}`);
 
         res.status(201).json({
             success: true,
-            token: accessToken,
-            refreshToken,
-            user: { id: u.id, name: u.name, email: u.email, role: u.role, uniqueCode: u.unique_code, avatar: u.avatar }
+            otp,
+            message: 'Account created. Verify OTP to continue (bypass mode).'
         });
     } catch (err) {
         console.error(err);
@@ -85,7 +89,7 @@ router.post('/register', async (req, res) => {
     }
 });
 
-// LOGIN
+// LOGIN (admin only — members must use phone + OTP)
 router.post('/login', async (req, res) => {
     const { email, password } = req.body;
     if (!email || !password)
@@ -98,6 +102,10 @@ router.post('/login', async (req, res) => {
         );
         if (result.rows.length === 0)
             return res.status(401).json({ success: false, error: 'Invalid credentials' });
+
+        // Only admin can log in with email/password
+        if (result.rows[0].role !== 'admin')
+            return res.status(403).json({ success: false, error: 'Members must log in with phone and OTP' });
 
         const u = result.rows[0];
         const isHashed = u.password?.startsWith('$2b$') || u.password?.startsWith('$2a$');
@@ -164,6 +172,101 @@ router.post('/refresh-token', async (req, res) => {
     } catch (err) {
         if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError')
             return res.status(401).json({ success: false, error: 'Invalid or expired refresh token' });
+        console.error(err);
+        res.status(500).json({ success: false, error: 'Server error' });
+    }
+});
+
+// SEND OTP (bypass/mock mode — OTP returned in response)
+router.post('/send-otp', async (req, res) => {
+    const { phone } = req.body;
+    if (!phone)
+        return res.status(400).json({ success: false, error: 'Phone number is required' });
+
+    try {
+        // Check user exists with this phone
+        const userResult = await pool.query(
+            `SELECT id FROM users WHERE phone = $1 AND status != 'inactive'`,
+            [phone]
+        );
+        if (userResult.rows.length === 0)
+            return res.status(404).json({ success: false, error: 'No account found with this phone number' });
+
+        // Invalidate any existing unused OTPs for this phone
+        await pool.query(
+            `UPDATE otps SET used = true WHERE phone = $1 AND used = false`,
+            [phone]
+        );
+
+        // Generate 6-digit OTP
+        const otp = Math.floor(100000 + Math.random() * 900000).toString();
+        const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
+
+        await pool.query(
+            `INSERT INTO otps (phone, otp, expires_at) VALUES ($1, $2, $3)`,
+            [phone, otp, expiresAt]
+        );
+
+        console.log(`[OTP BYPASS] Phone: ${phone} | OTP: ${otp}`);
+
+        // Bypass mode: return OTP directly in response
+        res.json({ success: true, otp, message: 'OTP generated (bypass mode)' });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ success: false, error: 'Server error' });
+    }
+});
+
+// VERIFY OTP
+router.post('/verify-otp', async (req, res) => {
+    const { phone, otp } = req.body;
+    if (!phone || !otp)
+        return res.status(400).json({ success: false, error: 'Phone and OTP are required' });
+
+    try {
+        // Find a valid, unused OTP
+        const otpResult = await pool.query(
+            `SELECT * FROM otps
+             WHERE phone = $1 AND otp = $2 AND used = false AND expires_at > NOW()
+             ORDER BY created_at DESC LIMIT 1`,
+            [phone, otp]
+        );
+
+        if (otpResult.rows.length === 0)
+            return res.status(401).json({ success: false, error: 'Invalid or expired OTP' });
+
+        // Mark OTP as used
+        await pool.query(`UPDATE otps SET used = true WHERE id = $1`, [otpResult.rows[0].id]);
+
+        // Fetch user
+        const userResult = await pool.query(
+            `SELECT id, name, email, phone, role, unique_code, avatar, status
+             FROM users WHERE phone = $1 AND status != 'inactive'`,
+            [phone]
+        );
+        if (userResult.rows.length === 0)
+            return res.status(404).json({ success: false, error: 'User not found' });
+
+        const u = userResult.rows[0];
+        const { accessToken, refreshToken } = generateTokens(u);
+        await storeRefreshToken(u.id, refreshToken);
+
+        res.json({
+            success: true,
+            token: accessToken,
+            refreshToken,
+            user: {
+                id: u.id,
+                name: u.name,
+                email: u.email,
+                phone: u.phone,
+                role: u.role,
+                uniqueCode: u.unique_code,
+                avatar: u.avatar,
+                status: u.status
+            }
+        });
+    } catch (err) {
         console.error(err);
         res.status(500).json({ success: false, error: 'Server error' });
     }

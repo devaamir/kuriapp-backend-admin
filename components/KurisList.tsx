@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Button } from './Button';
 import { Input } from './Input';
-import { Plus, Edit2, Trash2, X, DollarSign, Calendar, Clock, Briefcase, UserPlus, Check, Bot, ShieldCheck } from 'lucide-react';
+import { Plus, Edit2, Trash2, X, DollarSign, Calendar, Clock, Briefcase, UserPlus, Check, Bot, ShieldCheck, Loader2 } from 'lucide-react';
 import { Kuri, User } from '../types';
 import { KURIS_STORAGE_KEY, USERS_STORAGE_KEY, API_BASE_URL } from '../constants';
 
@@ -9,12 +9,21 @@ interface KurisListProps {
   currentUser: User;
 }
 
+const PAGE_LIMIT = 15;
+
 export const KurisList: React.FC<KurisListProps> = ({ currentUser }) => {
   const isAdmin = currentUser.role === 'admin';
 
   // Kuri State
   const [kuris, setKuris] = useState<Kuri[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [hasMore, setHasMore] = useState(true);
+  const [totalKuris, setTotalKuris] = useState(0);
+
+  // Sentinel ref for intersection observer
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   // Users State (for selection)
   const [users, setUsers] = useState<User[]>([]);
@@ -44,35 +53,77 @@ export const KurisList: React.FC<KurisListProps> = ({ currentUser }) => {
     adminId: ''
   });
 
-  const fetchData = async () => {
+  const fetchData = async (page = 1, append = false) => {
+    if (append) {
+      setIsLoadingMore(true);
+    } else {
+      setIsLoading(true);
+    }
+
     try {
+      // Users don't need pagination here — just fetch all for member selection
+      const usersPromise = users.length === 0 ? fetch(`${API_BASE_URL}/users?limit=1000`) : Promise.resolve(null);
 
-
-      // If admin, fetch all. If member, filter by ID.
       const kurisUrl = isAdmin
-        ? `${API_BASE_URL}/kuris`
-        : `${API_BASE_URL}/kuris?userId=${currentUser.id}`;
+        ? `${API_BASE_URL}/kuris?page=${page}&limit=${PAGE_LIMIT}`
+        : `${API_BASE_URL}/kuris?userId=${currentUser.id}&page=${page}&limit=${PAGE_LIMIT}`;
 
-      const [kurisRes, usersRes] = await Promise.all([
-        fetch(kurisUrl),
-        fetch(`${API_BASE_URL}/users`)
-      ]);
-
+      const kurisRes = await fetch(kurisUrl);
       if (kurisRes.ok) {
-        setKuris(await kurisRes.json());
+        const json = await kurisRes.json();
+        const newKuris: Kuri[] = json.data ?? json;
+        const pagination = json.pagination;
+
+        setKuris(prev => append ? [...prev, ...newKuris] : newKuris);
+        if (pagination) {
+          setHasMore(pagination.hasMore);
+          setTotalKuris(pagination.total);
+          setCurrentPage(pagination.page);
+        }
       }
-      if (usersRes.ok) {
-        setUsers(await usersRes.json());
+
+      if (usersPromise) {
+        const usersRes = await usersPromise;
+        if (usersRes && usersRes.ok) {
+          const usersJson = await usersRes.json();
+          setUsers(usersJson.data ?? usersJson);
+        }
       }
     } catch (error) {
       console.error('Failed to fetch data:', error);
     } finally {
       setIsLoading(false);
+      setIsLoadingMore(false);
     }
   };
 
+  // Load more when sentinel becomes visible
+  const loadMore = useCallback(() => {
+    if (!isLoadingMore && hasMore) {
+      fetchData(currentPage + 1, true);
+    }
+  }, [isLoadingMore, hasMore, currentPage]);
+
+  // Setup intersection observer for infinite scroll
   useEffect(() => {
-    fetchData();
+    const sentinel = sentinelRef.current;
+    if (!sentinel) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) {
+          loadMore();
+        }
+      },
+      { threshold: 0.1 }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [loadMore]);
+
+  useEffect(() => {
+    fetchData(1, false);
   }, []);
 
   const generateUniqueCode = () => {
@@ -226,7 +277,12 @@ export const KurisList: React.FC<KurisListProps> = ({ currentUser }) => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Kuris</h1>
-          <p className="mt-1 text-sm text-slate-500">Manage chit funds and savings schemes.</p>
+          <p className="mt-1 text-sm text-slate-500">
+            Manage chit funds and savings schemes.
+            {!isLoading && totalKuris > 0 && (
+              <span className="ml-1 text-slate-400">({kuris.length} of {totalKuris})</span>
+            )}
+          </p>
         </div>
         <Button onClick={handleOpenCreate}>
           <Plus className="w-4 h-4 mr-2" />
@@ -235,7 +291,12 @@ export const KurisList: React.FC<KurisListProps> = ({ currentUser }) => {
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        {kuris.length === 0 ? (
+        {isLoading ? (
+          <div className="p-12 flex flex-col items-center justify-center text-slate-400">
+            <Loader2 className="h-8 w-8 animate-spin mb-3" />
+            <p className="text-sm">Loading kuris...</p>
+          </div>
+        ) : kuris.length === 0 ? (
           <div className="p-12 text-center">
             <div className="mx-auto h-12 w-12 text-slate-400 bg-slate-50 rounded-full flex items-center justify-center mb-4">
               <Briefcase className="h-6 w-6" />
@@ -249,7 +310,7 @@ export const KurisList: React.FC<KurisListProps> = ({ currentUser }) => {
               </Button>
             </div>
           </div>
-        ) : (
+        ) : (<>
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-slate-200">
               <thead className="bg-slate-50">
@@ -338,7 +399,27 @@ export const KurisList: React.FC<KurisListProps> = ({ currentUser }) => {
               </tbody>
             </table>
           </div>
-        )}
+
+          {/* Infinite scroll sentinel */}
+          <div ref={sentinelRef} className="h-1" />
+
+          {/* Load more indicator */}
+          {isLoadingMore && (
+            <div className="flex justify-center items-center py-4 border-t border-slate-100">
+              <Loader2 className="h-5 w-5 animate-spin text-slate-400 mr-2" />
+              <span className="text-sm text-slate-400">Loading more...</span>
+            </div>
+          )}
+
+          {/* End of list indicator */}
+          {!hasMore && kuris.length > 0 && (
+            <div className="py-4 text-center border-t border-slate-100">
+              <p className="text-xs text-slate-400">
+                Showing all {totalKuris} kuri{totalKuris !== 1 ? 's' : ''}
+              </p>
+            </div>
+          )}
+        </>)}
       </div>
 
       {/* Kuri Modal */}

@@ -6,6 +6,11 @@ const pool = require('./db');
 const app = express();
 const PORT = process.env.PORT || 3001;
 
+// Debug: confirm which DB is being used
+const dbUrl = process.env.DATABASE_URL || '';
+const dbHost = dbUrl.match(/@([^/]+)\//)?.[1] || 'unknown';
+console.log(`Connecting to DB host: ${dbHost}`);
+
 pool.query(`
   CREATE TABLE IF NOT EXISTS refresh_tokens (
     id SERIAL PRIMARY KEY,

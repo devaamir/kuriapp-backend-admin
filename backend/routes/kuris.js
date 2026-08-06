@@ -21,20 +21,51 @@ const toKuri = (row) => ({
     nominations: row.nominations,
 });
 
-// GET all kuris
+// GET all kuris (with pagination)
 router.get('/', async (req, res) => {
-    const { userId } = req.query;
+    const { userId, page = 1, limit = 20 } = req.query;
+    const offset = (parseInt(page) - 1) * parseInt(limit);
+    
     try {
         let result;
+        let totalResult;
+        
         if (userId) {
+            // Get paginated results
             result = await pool.query(
-                `SELECT * FROM kuris WHERE admin_id=$1 OR created_by=$1 OR member_ids @> $2 ORDER BY created_at DESC`,
+                `SELECT * FROM kuris WHERE admin_id=$1 OR created_by=$1 OR member_ids @> $2 
+                 ORDER BY created_at DESC LIMIT $3 OFFSET $4`,
+                [userId, JSON.stringify([userId]), parseInt(limit), offset]
+            );
+            // Get total count
+            totalResult = await pool.query(
+                `SELECT COUNT(*) FROM kuris WHERE admin_id=$1 OR created_by=$1 OR member_ids @> $2`,
                 [userId, JSON.stringify([userId])]
             );
         } else {
-            result = await pool.query(`SELECT * FROM kuris ORDER BY created_at DESC`);
+            // Get paginated results
+            result = await pool.query(
+                `SELECT * FROM kuris ORDER BY created_at DESC LIMIT $1 OFFSET $2`,
+                [parseInt(limit), offset]
+            );
+            // Get total count
+            totalResult = await pool.query(`SELECT COUNT(*) FROM kuris`);
         }
-        res.json(result.rows.map(toKuri));
+        
+        const total = parseInt(totalResult.rows[0].count);
+        const totalPages = Math.ceil(total / parseInt(limit));
+        const hasMore = parseInt(page) < totalPages;
+        
+        res.json({
+            data: result.rows.map(toKuri),
+            pagination: {
+                page: parseInt(page),
+                limit: parseInt(limit),
+                total,
+                totalPages,
+                hasMore
+            }
+        });
     } catch (err) {
         console.error(err);
         res.status(500).json({ success: false, error: 'Server error' });
