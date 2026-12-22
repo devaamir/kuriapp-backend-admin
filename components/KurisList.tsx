@@ -485,8 +485,8 @@ export const KurisList: React.FC<KurisListProps> = ({ currentUser }) => {
                     )}
 
                     <div className="sm:col-span-2">
-                      <Input label="Kuri Taken Date" name="kuriTakenDate" type="date" icon={Calendar} value={formData.kuriTakenDate} onChange={handleInputChange} />
-                      <p className="mt-1 text-xs text-slate-500">Date when the pot was/will be taken (if applicable)</p>
+                      <Input label="Kuri Taken Day (1–31)" name="kuriTakenDate" type="number" icon={Calendar} value={formData.kuriTakenDate} onChange={handleInputChange} min={1} max={31} placeholder="e.g. 10" />
+                      <p className="mt-1 text-xs text-slate-500">Day of the month the pot is collected (same day every month)</p>
                     </div>
                     <div className="sm:col-span-2">
                       <Input label="Description" name="description" as="textarea" rows={3} value={formData.description} onChange={handleInputChange} />

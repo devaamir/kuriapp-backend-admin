@@ -217,13 +217,17 @@ export const KuriDetails: React.FC<KuriDetailsProps> = ({ currentUser }) => {
     const currentWinner = members.find(m => m.id === currentWinnerId);
 
     // Winner Selection Validation
-    const getKuriTakenDate = (start: string, month: number) => {
+    const getKuriTakenDate = (start: string, month: number, takenDay?: number) => {
         const date = new Date(start);
         date.setMonth(date.getMonth() + (month - 1));
+        if (takenDay && takenDay >= 1 && takenDay <= 31) {
+            date.setDate(takenDay);
+        }
         return date;
     };
 
-    const kuriTakenDate = kuri?.startDate ? getKuriTakenDate(kuri.startDate, selectedMonth) : new Date();
+    const takenDay = kuri?.kuriTakenDate ? Number(kuri.kuriTakenDate) : undefined;
+    const kuriTakenDate = kuri?.startDate ? getKuriTakenDate(kuri.startDate, selectedMonth, takenDay) : new Date();
     const isWinnerSelectionEnabled = new Date() >= kuriTakenDate;
     const formattedTakenDate = kuriTakenDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
